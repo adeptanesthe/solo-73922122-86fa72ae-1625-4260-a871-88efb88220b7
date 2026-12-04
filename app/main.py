@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
 
 from fastapi import FastAPI, File, HTTPException, UploadFile
@@ -11,12 +11,25 @@ from fastapi.staticfiles import StaticFiles
 
 from . import sample
 from .csv_import import CsvError, _offset_str, parse_csv
+from .drill import advance
+from .drill_store import DrillStore
 from .engine import run_replay
-from .models import BatchOut, QuoteOut, ReplayResult, ReplayResultSummary
+from .models import (
+    AdvanceResult,
+    BatchOut,
+    DrillAccountDetail,
+    DrillAccountSummary,
+    DrillCreate,
+    QuoteOut,
+    RepaymentIn,
+    ReplayResult,
+    ReplayResultSummary,
+)
 from .store import Store
 
-app = FastAPI(title="离线均线回放", version="1.0.0")
+app = FastAPI(title="离线均线回放与维持担保演练", version="2.0.0")
 store = Store()
+drill_store = DrillStore()
 
 # Latest successful replay. A failed replay never overwrites this.
 _last_result: dict | None = None
@@ -103,6 +116,8 @@ def list_quotes() -> list[dict]:
 def reset_state() -> dict:
     with store.lock:
         store.reset()
+    with drill_store.lock:
+        drill_store.reset()
     return {"status": "cleared"}
 
 
@@ -159,6 +174,133 @@ def last_replay_summary() -> dict | None:
         if r["first_divergence"]
         else None,
         "batches": r["batches"],
+    }
+
+
+# --------------------------------------------------------------------------- #
+# Maintenance-margin drill accounts
+# --------------------------------------------------------------------------- #
+def _all_trading_days() -> list[date]:
+    """Trading days known to the imported data set, in calendar order."""
+    return sorted({r.trade_date for r in store.records_snapshot()})
+
+
+def _blocked_reason(day: date) -> str:
+    """Why ``day`` cannot be booked right now (caller holds store.lock)."""
+    tzinfo = store.records_snapshot()[0].publish_dt.tzinfo
+    deadline = datetime.combine(day, datetime.min.time(), tzinfo).replace(hour=16, minute=30)
+    on_time = [
+        r
+        for r in store.records_snapshot()
+        if r.trade_date == day and r.publish_dt <= deadline
+    ]
+    if not on_time:
+        return "截至 16:30 没有任何已发布报价，请补录行情后续办"
+    if all(r.price == 0 for r in on_time):
+        return "截至 16:30 的报价全部为零，无法入账，请补录非零报价后续办"
+    return "缺价，请补录行情后续办"
+
+
+@app.post("/api/drills", response_model=DrillAccountDetail)
+def create_drill(payload: DrillCreate) -> dict:
+    try:
+        start = date.fromisoformat(payload.start_date)
+        end = date.fromisoformat(payload.end_date)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail="日期格式应为 YYYY-MM-DD") from exc
+    if start > end:
+        raise HTTPException(status_code=400, detail="起始日不能晚于截止日")
+
+    with store.lock:
+        if not store.records_snapshot():
+            raise HTTPException(status_code=400, detail="尚未导入任何报价，无法选定交易日历")
+        available = _all_trading_days()
+        calendar = [d for d in available if start <= d <= end]
+    if not calendar:
+        raise HTTPException(
+            status_code=400,
+            detail=f"区间 {payload.start_date} ~ {payload.end_date} 内没有任何已导入的交易日",
+        )
+
+    with drill_store.lock:
+        return drill_store.create_account(
+            name=payload.name.strip(),
+            calendar=calendar,
+            holdings=payload.initial_holdings,
+            debt=payload.initial_debt,
+            ratio_pct=payload.ratio_pct,
+        )
+
+
+@app.get("/api/drills", response_model=list[DrillAccountSummary])
+def list_drills() -> list[dict]:
+    with drill_store.lock:
+        return drill_store.list_accounts()
+
+
+@app.get("/api/drills/{account_id}", response_model=DrillAccountDetail)
+def get_drill(account_id: int) -> dict:
+    with drill_store.lock:
+        account = drill_store.get_account(account_id)
+    if account is None:
+        raise HTTPException(status_code=404, detail=f"演练账 #{account_id} 不存在")
+    return account
+
+
+@app.post("/api/drills/{account_id}/repayments", response_model=DrillAccountDetail)
+def register_repayment(account_id: int, payload: RepaymentIn) -> dict:
+    try:
+        date.fromisoformat(payload.trade_date)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail="日期格式应为 YYYY-MM-DD") from exc
+    with drill_store.lock:
+        try:
+            return drill_store.set_repayment(account_id, payload.trade_date, payload.amount)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=f"演练账 #{account_id} 不存在") from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+@app.post("/api/drills/{account_id}/advance", response_model=AdvanceResult)
+def advance_drill(account_id: int) -> dict:
+    with drill_store.lock:
+        account = drill_store.get_account(account_id)
+        if account is None:
+            raise HTTPException(status_code=404, detail=f"演练账 #{account_id} 不存在")
+        calendar = [date.fromisoformat(d) for d in account["calendar"]]
+        repayments = {
+            date.fromisoformat(d): amount for d, amount in account["repayments"].items()
+        }
+        with store.lock:
+            # Snapshot the quotes at booking time; settled statements stay
+            # immutable even if more batches are imported afterwards.
+            records = store.records_snapshot()
+            statements = advance(
+                calendar=calendar,
+                records=records,
+                repayments=repayments,
+                start_holdings=account["initial_holdings"],
+                start_debt=account["initial_debt"],
+                ratio_pct=account["ratio_pct"],
+                already_settled=account["statements"],
+            )
+            drill_store.replace_statements(account_id, statements)
+            refreshed = drill_store.get_account(account_id)
+            settled_dates = {s["trade_date"] for s in statements}
+            blocked_day = next((d for d in account["calendar"] if d not in settled_dates), None)
+            blocked_reason = _blocked_reason(date.fromisoformat(blocked_day)) if blocked_day else None
+            booked = [
+                d
+                for d in account["calendar"]
+                if d in {s["trade_date"] for s in statements}
+                and d not in {x["trade_date"] for x in account["statements"]}
+            ]
+    return {
+        "account": refreshed,
+        "booked": booked,
+        "blocked_date": blocked_day,
+        "blocked_reason": blocked_reason,
     }
 
 

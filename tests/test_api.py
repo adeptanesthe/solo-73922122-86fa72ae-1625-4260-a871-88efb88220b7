@@ -247,4 +247,5 @@ def test_last_result_empty_and_reset(client):
 def test_index_page_served(client):
     resp = client.get("/")
     assert resp.status_code == 200
-    assert "离线均线回放" in resp.text
+    assert "维持担保演练" in resp.text
+    assert "均线回放" in resp.text

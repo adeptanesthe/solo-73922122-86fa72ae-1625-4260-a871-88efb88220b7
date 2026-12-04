@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>离线均线回放</title>
+<title>离线回放与维持担保演练</title>
 <style>
   :root {
     --bg: #f5f6f8; --card: #fff; --line: #d9dde3; --text: #1f2933;
@@ -16,9 +16,10 @@
   header { background: #111827; color: #fff; padding: 14px 24px; }
   header h1 { margin: 0; font-size: 18px; }
   header p { margin: 4px 0 0; color: #9ca3af; font-size: 12px; }
-  main { max-width: 1180px; margin: 18px auto; padding: 0 16px; display: grid; gap: 16px; }
+  main { max-width: 1240px; margin: 18px auto; padding: 0 16px; display: grid; gap: 16px; }
   .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 16px; }
   .card h2 { margin: 0 0 12px; font-size: 15px; }
+  .card h3 { margin: 14px 0 8px; font-size: 13.5px; }
   .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
   button { border: 1px solid var(--line); background: #fff; border-radius: 8px; padding: 8px 14px;
            cursor: pointer; font-size: 13px; }
@@ -26,7 +27,9 @@
   button.primary { background: var(--blue); border-color: var(--blue); color: #fff; }
   button.primary:hover { color: #fff; opacity: .92; }
   button.danger:hover { border-color: var(--red); color: var(--red); }
-  input[type=number] { width: 90px; padding: 8px; border: 1px solid var(--line); border-radius: 8px; }
+  input, select { padding: 8px; border: 1px solid var(--line); border-radius: 8px; font-size: 13px; }
+  input[type=number] { width: 120px; }
+  input[type=date] { width: 150px; }
   input[type=file] { font-size: 12px; }
   table { border-collapse: collapse; width: 100%; font-size: 12.5px; }
   th, td { border: 1px solid var(--line); padding: 6px 8px; text-align: center; white-space: nowrap; }
@@ -36,6 +39,8 @@
   .pos0 { color: var(--muted); }
   tr.diverge { background: var(--amber-bg); }
   tr.diverge td { border-color: var(--amber-line); }
+  tr.blocked { background: #fef2f2; }
+  tr.uncovered { background: #fff1f2; }
   .pill { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 11px;
           background: var(--soft); color: var(--blue); margin: 2px; }
   .pill.batch { background: #ecfdf5; color: var(--green); }
@@ -46,23 +51,38 @@
   details { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; background: #fafafa; }
   details + details { margin-top: 8px; }
   summary { cursor: pointer; font-weight: 600; }
-  .kv { display: grid; grid-template-columns: 160px 1fr; gap: 4px 12px; margin-top: 8px; font-size: 12.5px; }
+  .kv { display: grid; grid-template-columns: 170px 1fr; gap: 4px 12px; margin-top: 8px; font-size: 12.5px; }
   .kv .k { color: var(--muted); }
   .table-wrap { max-height: 520px; overflow: auto; border: 1px solid var(--line); border-radius: 8px; }
   .badge-flat { color: var(--muted); } .badge-hold { color: var(--green); font-weight: 600; }
   .rule-carry { color: #b45309; }
   .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .tabs { display: flex; gap: 8px; }
+  .tab { padding: 10px 22px; border-radius: 10px 10px 0 0; border: 1px solid var(--line);
+         border-bottom: none; background: #e9edf3; font-weight: 600; }
+  .tab.active { background: var(--card); color: var(--blue); }
+  .tab-body { display: none; }
+  .tab-body.active { display: grid; gap: 16px; }
+  .status-ok { color: var(--green); font-weight: 600; }
+  .status-blocked { color: var(--red); font-weight: 600; }
+  .status-uncovered { color: #9d174d; font-weight: 600; }
+  .form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px; }
+  .form-grid label { display: grid; gap: 4px; font-size: 12px; color: var(--muted); }
+  .acct-item { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; margin-bottom: 8px;
+               cursor: pointer; }
+  .acct-item:hover { border-color: var(--blue); }
+  .acct-item.selected { border-color: var(--blue); background: var(--soft); }
   @media (max-width: 900px) { .grid2 { grid-template-columns: 1fr; } }
 </style>
 </head>
 <body>
 <header>
-  <h1>离线均线回放 · 16:30 截时价 vs 最终修订价</h1>
-  <p>收盘 &gt; 前 N 个交易日均价则持有（1），否则空仓（0）；缺价沿用上日仓位，初始空仓。所有时间同一时区。</p>
+  <h1>离线回放 · 均线回放 / 维持担保演练</h1>
+  <p>同一套离线报价（整数分、同一时区、16:30 截时）支撑两个工具：均线双侧重放，以及维持担保比例演练账。</p>
 </header>
 <main>
   <section class="card">
-    <h2>1. 数据导入</h2>
+    <h2>0. 数据导入（两个工具共用）</h2>
     <div class="row">
       <button class="primary" id="btn-sample">载入内置合成样例</button>
       <input type="file" id="file-input" accept=".csv,text/csv" multiple>
@@ -70,7 +90,8 @@
       <button class="danger" id="btn-reset">清空全部数据</button>
       <span class="muted" id="data-meta"></span>
     </div>
-    <p class="muted">CSV 表头：<code>trade_date,publish_time,price</code>；价格为整数，发布时间需带同一时区偏移，如 <code>2026-01-05T16:00:00+08:00</code>。</p>
+    <p class="muted">CSV 表头：<code>trade_date,publish_time,price</code>；价格为非负整数分，零价视为不可入账；
+      发布时间需带同一时区偏移，如 <code>2026-01-05T16:00:00+08:00</code>。演练账每日取截至 16:30（含）最后一条报价。</p>
     <div id="import-msg"></div>
     <div style="margin-top:10px" class="table-wrap">
       <table id="batch-table"><thead><tr>
@@ -79,32 +100,95 @@
     </div>
   </section>
 
-  <section class="card">
-    <h2>2. 发起回放</h2>
-    <div class="row">
-      <label>N = <input type="number" id="n-input" value="3" min="1" step="1"></label>
-      <button class="primary" id="btn-replay">发起回放</button>
-      <button id="btn-last">查看上次结果</button>
-      <span class="muted" id="replay-meta"></span>
-    </div>
-    <div id="replay-msg"></div>
-  </section>
+  <nav class="tabs">
+    <button class="tab active" data-tab="drill">维持担保演练账</button>
+    <button class="tab" data-tab="replay">均线回放</button>
+  </nav>
 
-  <section class="card" id="result-card" hidden>
-    <h2>3. 回放结果</h2>
-    <div id="result-batches" class="muted" style="margin-bottom:10px"></div>
-    <div id="divergence"></div>
-    <div style="margin-top:14px" class="table-wrap">
-      <table id="day-table"><thead><tr>
-        <th rowspan="2">交易日</th>
-        <th colspan="4">截时侧（截至当日 16:30 已发布最新价）</th>
-        <th colspan="4">修订侧（最终修订价）</th>
-      </tr><tr>
-        <th>仓位</th><th>采用价 / 发布时间</th><th>前N均价</th><th>判定</th>
-        <th>仓位</th><th>采用价 / 发布时间</th><th>前N均价</th><th>判定</th>
-      </tr></thead><tbody></tbody></table>
-    </div>
-  </section>
+  <!-- ============================ DRILL TAB ============================ -->
+  <div class="tab-body active" id="tab-drill">
+    <section class="card">
+      <h2>1. 开立演练账（固定交易日历）</h2>
+      <div class="form-grid">
+        <label>演练账名称<input type="text" id="d-name" value="演练账甲" maxlength="80"></label>
+        <label>起始日（含）<input type="date" id="d-start"></label>
+        <label>截止日（含）<input type="date" id="d-end"></label>
+        <label>期初持股（整股）<input type="number" id="d-holdings" value="1000" min="0" step="1"></label>
+        <label>期初欠款（整数分）<input type="number" id="d-debt" value="100000" min="0" step="1"></label>
+        <label>维持担保比例（整数 %，&gt;100）<input type="number" id="d-ratio" value="130" min="101" step="1"></label>
+      </div>
+      <div class="row" style="margin-top:12px">
+        <button class="primary" id="btn-drill-create">开立演练账</button>
+        <button id="btn-drill-refresh">刷新演练账列表</button>
+        <span class="muted">日历取区间内<b>已导入</b>的交易日，开立后固定；之后补录的行情不会改变日历。</span>
+      </div>
+      <div id="drill-create-msg"></div>
+      <h3>已开立的演练账</h3>
+      <div id="drill-list"><p class="muted">暂无演练账</p></div>
+    </section>
+
+    <section class="card" id="drill-detail-card" hidden>
+      <h2>2. 演练账详情与逐日结算</h2>
+      <div id="drill-meta" class="muted" style="margin-bottom:10px"></div>
+      <div class="row" style="margin-bottom:12px">
+        <button class="primary" id="btn-advance">按顺序推进结算</button>
+        <button id="btn-drill-reload">重新拉取本账</button>
+        <span id="advance-msg"></span>
+      </div>
+
+      <h3>未结算日还款登记（可反复修改，结算后锁定）</h3>
+      <div class="row">
+        <select id="rep-day"></select>
+        <label>还款金额（整数分）<input type="number" id="rep-amount" value="0" min="0" step="1" style="width:140px"></label>
+        <button id="btn-rep-save">登记 / 修改还款</button>
+        <span id="rep-msg"></span>
+      </div>
+
+      <h3 style="margin-top:16px">结算单（每张保留原报价、还款、卖出股数、退款与期末账面）</h3>
+      <div class="table-wrap">
+        <table id="stmt-table"><thead><tr>
+          <th>交易日</th><th>状态</th><th>原报价（分）/发布时间</th><th>来源批次#</th>
+          <th>登记还款</th><th>实还</th><th>卖出股数</th><th>卖款</th><th>退款</th>
+          <th>期初股/债</th><th>期末股/债</th><th>期末市值</th><th>余债（卖尽未达标）</th>
+        </tr></thead><tbody></tbody></table>
+      </div>
+      <p class="muted" style="margin-top:8px">
+        规则：每天先按登记金额还款（超出欠款部分退回）；持股市值 &lt; 余债 × 担保比例 时，
+        按当日价卖出恢复比例所需的<b>最少整股</b>，卖款还债、超出退回；卖尽仍不达标则列余债。
+        缺价或零价当天不入账、余额原样结转，补录非零报价后从当天续办。
+      </p>
+    </section>
+  </div>
+
+  <!-- ============================ REPLAY TAB ============================ -->
+  <div class="tab-body" id="tab-replay">
+    <section class="card">
+      <h2>均线回放（N 日均值，截时侧 vs 修订侧）</h2>
+      <div class="row">
+        <label>N = <input type="number" id="n-input" value="3" min="1" step="1"></label>
+        <button class="primary" id="btn-replay">发起回放</button>
+        <button id="btn-last">查看上次结果</button>
+        <span class="muted" id="replay-meta"></span>
+      </div>
+      <div id="replay-msg"></div>
+    </section>
+
+    <section class="card" id="result-card" hidden>
+      <h2>回放结果</h2>
+      <div id="result-batches" class="muted" style="margin-bottom:10px"></div>
+      <div id="divergence"></div>
+      <div style="margin-top:14px" class="table-wrap">
+        <table id="day-table"><thead><tr>
+          <th rowspan="2">交易日</th>
+          <th colspan="4">截时侧（截至当日 16:30 已发布最新价）</th>
+          <th colspan="4">修订侧（最终修订价）</th>
+        </tr><tr>
+          <th>仓位</th><th>采用价 / 发布时间</th><th>前N均价</th><th>判定</th>
+          <th>仓位</th><th>采用价 / 发布时间</th><th>前N均价</th><th>判定</th>
+        </tr></thead><tbody></tbody></table>
+      </div>
+    </section>
+  </div>
 </main>
 
 <script>
@@ -128,6 +212,18 @@ function showMsg(el, text, ok) {
   el.innerHTML = `<div class="${ok ? "ok" : "error"}">${esc(text)}</div>`;
 }
 
+function fmtCents(v) { return v === null || v === undefined ? "—" : Number(v).toLocaleString("en-US"); }
+
+// --------------------------------- tabs --------------------------------- //
+document.querySelectorAll(".tab").forEach((t) => {
+  t.onclick = () => {
+    document.querySelectorAll(".tab").forEach((x) => x.classList.toggle("active", x === t));
+    document.querySelectorAll(".tab-body").forEach((b) =>
+      b.classList.toggle("active", b.id === "tab-" + t.dataset.tab));
+  };
+});
+
+// ------------------------------- ingestion ------------------------------ //
 async function refreshBatches() {
   const batches = await api("/api/batches");
   const tbody = $("batch-table").querySelector("tbody");
@@ -150,6 +246,7 @@ $("btn-sample").onclick = async () => {
     await api("/api/sample", { method: "POST" });
     showMsg($("import-msg"), "内置样例已载入（含 2 个批次：准时报价 + 迟到修订）", true);
     await refreshBatches();
+    await refreshDrills();
   } catch (e) { showMsg($("import-msg"), e.message, false); }
 };
 
@@ -167,14 +264,151 @@ $("btn-upload").onclick = async () => {
   }
   showMsg($("import-msg"), results.join("\n"), results.every((r) => r.startsWith("✓")));
   await refreshBatches();
+  await refreshDrills();
 };
 
 $("btn-reset").onclick = async () => {
   await api("/api/state", { method: "DELETE" });
-  showMsg($("import-msg"), "已清空全部批次与报价（上次回放结果保留在服务端内存中）", true);
+  showMsg($("import-msg"), "已清空全部批次、报价与演练账（上次均线回放结果保留在服务端内存中）", true);
+  currentDrillId = null;
+  $("drill-detail-card").hidden = true;
   await refreshBatches();
+  await refreshDrills();
 };
 
+// -------------------------------- drills -------------------------------- //
+let currentDrillId = null;
+
+$("btn-drill-create").onclick = async () => {
+  const payload = {
+    name: $("d-name").value,
+    start_date: $("d-start").value,
+    end_date: $("d-end").value,
+    initial_holdings: Number($("d-holdings").value),
+    initial_debt: Number($("d-debt").value),
+    ratio_pct: Number($("d-ratio").value),
+  };
+  try {
+    const account = await api("/api/drills", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    showMsg($("drill-create-msg"),
+      `演练账 #${account.id} 已开立：固定日历 ${account.calendar.length} 个交易日（${account.calendar[0]} ~ ${account.calendar[account.calendar.length - 1]}）`, true);
+    currentDrillId = account.id;
+    await refreshDrills();
+    await loadDrill(account.id);
+  } catch (e) { showMsg($("drill-create-msg"), e.message, false); }
+};
+
+$("btn-drill-refresh").onclick = () => refreshDrills();
+
+async function refreshDrills() {
+  const accounts = await api("/api/drills");
+  const box = $("drill-list");
+  if (!accounts.length) { box.innerHTML = `<p class="muted">暂无演练账</p>`; return; }
+  box.innerHTML = "";
+  for (const a of accounts) {
+    const uncovered = a.uncovered_dates.length
+      ? `<span class="status-uncovered">卖尽未达标：${esc(a.uncovered_dates.join(", "))}</span>` : "";
+    box.insertAdjacentHTML("beforeend", `<div class="acct-item ${a.id === currentDrillId ? "selected" : ""}" data-id="${a.id}">
+      <strong>#${a.id} ${esc(a.name)}</strong>
+      <span class="muted">｜比例 ${a.ratio_pct}%｜日历 ${a.calendar.length} 日｜已结算 ${a.settled_count}｜
+      下一待办 ${a.next_pending_date ? esc(a.next_pending_date) : "全部完成"}｜
+      期末 ${fmtCents(a.end_holdings)} 股 / ${fmtCents(a.end_debt)} 分</span><br>${uncovered}
+    </div>`);
+  }
+  box.querySelectorAll(".acct-item").forEach((el) => {
+    el.onclick = () => loadDrill(Number(el.dataset.id));
+  });
+}
+
+function statusClass(status) {
+  if (status === "已结算") return "status-ok";
+  if (status === "缺价挂起") return "status-blocked";
+  return "status-uncovered";
+}
+
+async function loadDrill(id) {
+  const a = await api("/api/drills/" + id);
+  currentDrillId = id;
+  $("drill-detail-card").hidden = false;
+  $("drill-meta").innerHTML =
+    `演练账 <strong>#${a.id} ${esc(a.name)}</strong>｜维持担保比例 <strong>${a.ratio_pct}%</strong>｜` +
+    `期初 ${fmtCents(a.initial_holdings)} 股 / ${fmtCents(a.initial_debt)} 分｜` +
+    `固定日历 ${a.calendar.length} 日：${esc(a.calendar.join(", "))}<br>` +
+    `已结算 ${a.settled_count} 日｜未结算 ${a.pending_dates.length} 日｜` +
+    `当前账面 ${fmtCents(a.end_holdings)} 股 / ${fmtCents(a.end_debt)} 分` +
+    (a.uncovered_dates.length ? `｜<span class="status-uncovered">卖尽未达标日：${esc(a.uncovered_dates.join(", "))}</span>` : "");
+
+  // repayment dropdown: only unsettled calendar days
+  const sel = $("rep-day");
+  sel.innerHTML = a.pending_dates.length
+    ? a.pending_dates.map((d) => `<option value="${d}">${d}（已登记 ${fmtCents(a.repayments[d] || 0)} 分）</option>`).join("")
+    : `<option value="">（全部日期已结算）</option>`;
+  $("rep-amount").value = a.pending_dates.length ? (a.repayments[a.pending_dates[0]] || 0) : 0;
+
+  const tbody = $("stmt-table").querySelector("tbody");
+  if (!a.statements.length) {
+    tbody.innerHTML = `<tr><td colspan="13" class="muted">尚未结算任何交易日（缺价/零价日不会产生结算单，补录后推进即可续办）</td></tr>`;
+  } else {
+    tbody.innerHTML = "";
+    for (const s of a.statements) {
+      const rowClass = s.status === "卖尽未达标" ? "uncovered" : "";
+      tbody.insertAdjacentHTML("beforeend", `<tr class="${rowClass}">
+        <td>${esc(s.trade_date)}</td>
+        <td class="${statusClass(s.status)}">${esc(s.status)}</td>
+        <td>${s.price === null ? '<span class="muted">缺价</span>' :
+          `<strong>${fmtCents(s.price)}</strong><br><span class="muted">${esc(s.publish_time || "")}</span>`}</td>
+        <td>${s.source_batch_id === null ? "—" : "#" + s.source_batch_id}</td>
+        <td>${fmtCents(s.repayment_registered)}</td>
+        <td>${fmtCents(s.repayment_applied)}</td>
+        <td>${fmtCents(s.shares_sold)}</td>
+        <td>${fmtCents(s.sale_proceeds)}</td>
+        <td>${fmtCents(s.refund)}</td>
+        <td>${fmtCents(s.begin_holdings)} / ${fmtCents(s.begin_debt)}</td>
+        <td><strong>${fmtCents(s.end_holdings)}</strong> / ${fmtCents(s.end_debt)}</td>
+        <td>${fmtCents(s.market_value)}</td>
+        <td>${s.shortfall_debt ? `<span class="status-uncovered">${fmtCents(s.shortfall_debt)}</span>` : "—"}</td>
+      </tr>`);
+    }
+  }
+  await refreshDrills();
+}
+
+$("btn-drill-reload").onclick = () => currentDrillId && loadDrill(currentDrillId);
+
+$("btn-advance").onclick = async () => {
+  if (!currentDrillId) { showMsg($("advance-msg"), "请先开立或选择一张演练账", false); return; }
+  try {
+    const r = await api(`/api/drills/${currentDrillId}/advance`, { method: "POST" });
+    if (r.blocked_date) {
+      showMsg($("advance-msg"),
+        `本次新结算 ${r.booked.length} 日；${r.blocked_date} 无法入账：${r.blocked_reason}。补录后再次推进将从该日续办。`, false);
+    } else {
+      showMsg($("advance-msg"),
+        r.booked.length ? `本次新结算 ${r.booked.length} 日（${esc(r.booked.join(", "))}），日历已全部处理。`
+                        : "没有新的可结算日（已全部结算，或仍在等待缺价补录）。", true);
+    }
+    await loadDrill(currentDrillId);
+  } catch (e) { showMsg($("advance-msg"), e.message, false); }
+};
+
+$("btn-rep-save").onclick = async () => {
+  if (!currentDrillId) { showMsg($("rep-msg"), "请先选择一张演练账", false); return; }
+  const day = $("rep-day").value;
+  if (!day) { showMsg($("rep-msg"), "已没有未结算日可登记还款", false); return; }
+  try {
+    const a = await api(`/api/drills/${currentDrillId}/repayments`, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ trade_date: day, amount: Number($("rep-amount").value) }),
+    });
+    showMsg($("rep-msg"), `已登记 ${day} 还款 ${fmtCents($("rep-amount").value)} 分（结算前可随时修改）`, true);
+    await loadDrill(currentDrillId);
+  } catch (e) { showMsg($("rep-msg"), e.message, false); }
+};
+
+// -------------------------------- replay -------------------------------- //
 function posCell(p) {
   return p === 1
     ? `<span class="badge-hold">持有 1</span>`
@@ -266,7 +500,17 @@ $("btn-last").onclick = async () => {
   } catch (e) { showMsg($("replay-msg"), e.message, false); }
 };
 
-refreshBatches().catch((e) => showMsg($("import-msg"), e.message, false));
+// --------------------------------- boot --------------------------------- //
+(async function boot() {
+  try {
+    const batches = await refreshBatches();
+    if (batches.length) {
+      const days = [...new Set((await api("/api/quotes")).map((q) => q.trade_date))].sort();
+      if (days.length) { $("d-start").value = days[0]; $("d-end").value = days[days.length - 1]; }
+    }
+    await refreshDrills();
+  } catch (e) { showMsg($("import-msg"), e.message, false); }
+})();
 </script>
 </body>
 </html>
